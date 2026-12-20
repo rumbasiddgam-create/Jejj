@@ -27,17 +27,23 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Accept Android SDK licenses
+      - name: Locate project directory
         run: |
           set -e
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)
-          if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+          ls -la
+          CLIENT_DIR=$(find . -maxdepth 4 -type d -name "client-threejs" | head -n 1 || true)
+          if [ -z "$CLIENT_DIR" ]; then
+            echo "client-threejs folder not found; checking for package.json at repo root"
+            test -f package.json
+            CLIENT_DIR="."
           fi
+          echo "CLIENT_DIR=$CLIENT_DIR" >> "$GITHUB_ENV"
+          ls -la "$CLIENT_DIR"
 
       - name: Install client dependencies
-        working-directory: client-threejs
         run: |
+          set -e
+          cd "$CLIENT_DIR"
           if [ -f package-lock.json ]; then
             npm ci || npm install
           else
@@ -45,14 +51,20 @@ jobs:
           fi
 
       - name: Build Android package
-        working-directory: client-threejs
         run: |
+          set -e
+          cd "$CLIENT_DIR"
           if [ -f build-apk.sh ]; then
             chmod +x build-apk.sh
             ./build-apk.sh production
+          elif [ -f package.json ] && grep -q '"build"' package.json; then
+            npm run build
+            if [ -d android ]; then
+              cd android && chmod +x gradlew && ./gradlew assembleDebug
+            fi
           else
-            npx cap sync android
-            cd android && chmod +x gradlew && ./gradlew assembleDebug
+            echo "No build-apk.sh or build script found in $CLIENT_DIR"
+            exit 1
           fi
 
       - name: Upload APK / AAB artifacts
