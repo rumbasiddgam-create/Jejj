@@ -19,7 +19,8 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
+          cache: 'npm'
 
       - name: Set up Java (JDK 17)
         uses: actions/setup-java@v4
@@ -27,54 +28,60 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Extract zip and locate project directory
+      - name: Unpack source archive and locate project directory
         run: |
-          set -e
+          set -euo pipefail
           ls -la
+          shopt -s nullglob
 
-          # --- Unzip any .zip archives in the repo root ---
-          for z in *.zip; do
-            [ -f "$z" ] || continue
-            echo ">>> Extracting $z"
-            unzip -o "$z"
-          done
+          if [ -d client-threejs ] || [ -f package.json ]; then
+            echo "Source already present at repository root."
+          else
+            archives=(*.zip *.tar.gz *.tgz *.tar)
+            if [ ${#archives[@]} -eq 0 ]; then
+              echo "::error::No source archive (*.zip, *.tar.gz, *.tgz, *.tar) and no package.json found at repository root."
+              exit 1
+            fi
 
-          ls -la
+            for a in "${archives[@]}"; do
+              echo "Unpacking $a"
+              case "$a" in
+                *.zip) unzip -q -o "$a" ;;
+                *.tar.gz|*.tgz|*.tar) tar -xf "$a" ;;
+              esac
+            done
+          fi
 
-          # --- Try to find the project directory ---
           CLIENT_DIR=""
+          if [ -d client-threejs ]; then
+            CLIENT_DIR="./client-threejs"
+          else
+            CLIENT_DIR=$(find . -maxdepth 5 -type d -name "client-threejs" \
+              -not -path '*/node_modules/*' -not -path './.git/*' | head -n 1 || true)
+          fi
 
-          # 1) Look for client-threejs folder
-          CLIENT_DIR=$(find . -maxdepth 4 -type d -name "client-threejs" | head -n 1 || true)
-
-          # 2) If not found, look for any directory with package.json
           if [ -z "$CLIENT_DIR" ]; then
-            echo "client-threejs not found, searching for package.json..."
-            PKG=$(find . -maxdepth 4 -name "package.json" \
-                  ! -path "*/node_modules/*" | head -n 1 || true)
+            PKG=$(find . -maxdepth 5 -name "package.json" \
+              -not -path '*/node_modules/*' -not -path './.git/*' | head -n 1 || true)
             if [ -n "$PKG" ]; then
               CLIENT_DIR=$(dirname "$PKG")
+              echo "client-threejs folder not found; using package.json at $PKG"
             fi
           fi
 
-          # 3) Fall back to repo root if it has package.json
-          if [ -z "$CLIENT_DIR" ]; then
-            if [ -f package.json ]; then
-              CLIENT_DIR="."
-            else
-              echo "ERROR: No project directory with package.json found!"
-              find . -maxdepth 4 -type f -name "*.json" || true
-              exit 1
-            fi
+          if [ -z "$CLIENT_DIR" ] || [ ! -f "$CLIENT_DIR/package.json" ]; then
+            echo "::error::No client project with package.json found after unpacking."
+            find . -maxdepth 4 -not -path './.git/*' | sort
+            exit 1
           fi
 
           echo "CLIENT_DIR=$CLIENT_DIR" >> "$GITHUB_ENV"
-          echo ">>> Using project directory: $CLIENT_DIR"
+          echo "Client directory: $CLIENT_DIR"
           ls -la "$CLIENT_DIR"
 
       - name: Install client dependencies
         run: |
-          set -e
+          set -euo pipefail
           cd "$CLIENT_DIR"
           if [ -f package-lock.json ]; then
             npm ci || npm install
@@ -84,19 +91,37 @@ jobs:
 
       - name: Build Android package
         run: |
-          set -e
+          set -euo pipefail
           cd "$CLIENT_DIR"
+
+          echo "Node: $(node -v)"
+          echo "npm: $(npm -v)"
+
           if [ -f build-apk.sh ]; then
             chmod +x build-apk.sh
             ./build-apk.sh production
-          elif [ -f package.json ] && grep -q '"build"' package.json; then
-            npm run build
-            if [ -d android ]; then
-              cd android && chmod +x gradlew && ./gradlew assembleDebug
-            fi
           else
-            echo "No build-apk.sh or build script found in $CLIENT_DIR"
-            exit 1
+            if grep -q '"build"' package.json; then
+              npm run build
+            else
+              echo "::error::No build script found in $CLIENT_DIR/package.json"
+              exit 1
+            fi
+
+            if [ -d android ]; then
+              cd android
+            elif [ -f capacitor.config.ts ] || [ -f capacitor.config.json ] || [ -f cordova.json ] \
+              || grep -q '"@capacitor' package.json; then
+              npx cap add android || true
+              npx cap sync android
+              cd android
+            else
+              echo "::error::Web build succeeded but no android project is available to package."
+              exit 1
+            fi
+
+            chmod +x gradlew
+            ./gradlew assembleDebug --no-daemon
           fi
 
       - name: Upload APK / AAB artifacts
@@ -105,6 +130,7 @@ jobs:
         with:
           name: anime-fighter-android
           if-no-files-found: warn
+          retention-days: 14
           path: |
             **/*.apk
             **/*.aab
