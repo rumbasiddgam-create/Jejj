@@ -1,0 +1,78 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      GRADLE_OPTS: "-Dorg.gradle.daemon=false"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up Java (JDK 17)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Locate project directory
+        run: |
+          set -e
+          ls -la
+          CLIENT_DIR=$(find . -maxdepth 4 -type d -name "client-threejs" | head -n 1 || true)
+          if [ -z "$CLIENT_DIR" ]; then
+            echo "client-threejs folder not found; checking for package.json at repo root"
+            test -f package.json
+            CLIENT_DIR="."
+          fi
+          echo "CLIENT_DIR=$CLIENT_DIR" >> "$GITHUB_ENV"
+          ls -la "$CLIENT_DIR"
+
+      - name: Install client dependencies
+        run: |
+          set -e
+          cd "$CLIENT_DIR"
+          if [ -f package-lock.json ]; then
+            npm ci || npm install
+          else
+            npm install
+          fi
+
+      - name: Build Android package
+        run: |
+          set -e
+          cd "$CLIENT_DIR"
+          if [ -f build-apk.sh ]; then
+            chmod +x build-apk.sh
+            ./build-apk.sh production
+          elif [ -f package.json ] && grep -q '"build"' package.json; then
+            npm run build
+            if [ -d android ]; then
+              cd android && chmod +x gradlew && ./gradlew assembleDebug
+            fi
+          else
+            echo "No build-apk.sh or build script found in $CLIENT_DIR"
+            exit 1
+          fi
+
+      - name: Upload APK / AAB artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: anime-fighter-android
+          if-no-files-found: warn
+          path: |
+            **/*.apk
+            **/*.aab
