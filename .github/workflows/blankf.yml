@@ -27,17 +27,49 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Locate project directory
+      - name: Extract zip and locate project directory
         run: |
           set -e
           ls -la
+
+          # --- Unzip any .zip archives in the repo root ---
+          for z in *.zip; do
+            [ -f "$z" ] || continue
+            echo ">>> Extracting $z"
+            unzip -o "$z"
+          done
+
+          ls -la
+
+          # --- Try to find the project directory ---
+          CLIENT_DIR=""
+
+          # 1) Look for client-threejs folder
           CLIENT_DIR=$(find . -maxdepth 4 -type d -name "client-threejs" | head -n 1 || true)
+
+          # 2) If not found, look for any directory with package.json
           if [ -z "$CLIENT_DIR" ]; then
-            echo "client-threejs folder not found; checking for package.json at repo root"
-            test -f package.json
-            CLIENT_DIR="."
+            echo "client-threejs not found, searching for package.json..."
+            PKG=$(find . -maxdepth 4 -name "package.json" \
+                  ! -path "*/node_modules/*" | head -n 1 || true)
+            if [ -n "$PKG" ]; then
+              CLIENT_DIR=$(dirname "$PKG")
+            fi
           fi
+
+          # 3) Fall back to repo root if it has package.json
+          if [ -z "$CLIENT_DIR" ]; then
+            if [ -f package.json ]; then
+              CLIENT_DIR="."
+            else
+              echo "ERROR: No project directory with package.json found!"
+              find . -maxdepth 4 -type f -name "*.json" || true
+              exit 1
+            fi
+          fi
+
           echo "CLIENT_DIR=$CLIENT_DIR" >> "$GITHUB_ENV"
+          echo ">>> Using project directory: $CLIENT_DIR"
           ls -la "$CLIENT_DIR"
 
       - name: Install client dependencies
