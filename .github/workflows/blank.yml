@@ -11,6 +11,7 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      GRADLE_OPTS: "-Dorg.gradle.daemon=false"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -26,16 +27,40 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Accept Android SDK licenses
+        run: |
+          set -e
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+          fi
+
       - name: Install client dependencies
         working-directory: client-threejs
-        run: npm install
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci || npm install
+          else
+            npm install
+          fi
 
       - name: Build Android package
         working-directory: client-threejs
-        run: chmod +x build-apk.sh && ./build-apk.sh production
+        run: |
+          if [ -f build-apk.sh ]; then
+            chmod +x build-apk.sh
+            ./build-apk.sh production
+          else
+            npx cap sync android
+            cd android && chmod +x gradlew && ./gradlew assembleDebug
+          fi
 
-      - name: Upload APK artifact
+      - name: Upload APK / AAB artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: anime-fighter-apk
-          path: client-threejs/**/*.apk
+          name: anime-fighter-android
+          if-no-files-found: warn
+          path: |
+            **/*.apk
+            **/*.aab
