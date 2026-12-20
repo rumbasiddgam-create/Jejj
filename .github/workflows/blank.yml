@@ -16,8 +16,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: client-threejs/package-lock.json
 
       - name: Set up Java (JDK 17)
         uses: actions/setup-java@v4
@@ -30,7 +28,7 @@ jobs:
 
       - name: Install client dependencies
         working-directory: client-threejs
-        run: npm ci
+        run: npm install
 
       - name: Build Android package
         working-directory: client-threejs
@@ -41,4 +39,3 @@ jobs:
         with:
           name: anime-fighter-apk
           path: client-threejs/**/*.apk
-
